@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test:agent": "node scripts/run-agent-tests.cjs"
   },
   "dependencies": {
     "@langchain/classic": "^1.0.6",
