@@ -1,9 +1,7 @@
-import { ChatMistralAI } from "@langchain/mistralai";
 import { LeadAnalysisSchema, type LeadAnalysis } from "@/lib/schemas";
 import { compactLeadInput, extractFirstName } from "@/lib/leadContext";
 import { matchPortfolioProject } from "@/lib/portfolioMatcher";
-import { getMistralConfig } from "@/lib/mistralConfig";
-import { withTimeout } from "@/lib/withTimeout";
+import { generateGeminiText } from "@/lib/gemini";
 
 const MAX_PROMPT_INPUT_CHARS = 3200;
 const FALLBACK_PARAGRAPH_1 =
@@ -46,26 +44,6 @@ function extractJsonObject(text: string) {
   }
 
   return JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
-}
-
-function getMessageText(content: unknown): string {
-  if (typeof content === "string") {
-    return content;
-  }
-
-  if (Array.isArray(content)) {
-    return content
-      .map((item) => {
-        if (typeof item === "string") return item;
-        if (item && typeof item === "object" && "text" in item && typeof (item as { text?: unknown }).text === "string") {
-          return (item as { text: string }).text;
-        }
-        return "";
-      })
-      .join("");
-  }
-
-  return "";
 }
 
 function buildLinkedInMessage({
@@ -302,7 +280,7 @@ function parseParagraphResponse(text: string) {
   try {
     return extractJsonObject(text);
   } catch (error) {
-    console.log("[ANALYZE] Invalid JSON from Mistral, using fallback paragraphs");
+    console.log("[ANALYZE] Invalid Gemini JSON, using fallback paragraphs");
     console.log("[ANALYZE] Parse error:", error instanceof Error ? error.message : String(error));
     return null;
   }
@@ -333,27 +311,6 @@ export async function analyzeLead(leadInput: string): Promise<LeadAnalysis> {
   const discoveryQuestions = buildDiscoveryQuestions(leadType);
   const leadScore = buildLeadScore(leadType, serviceAngle);
 
-  const mistralConfig = getMistralConfig();
-
-  console.log("[ANALYZE] LLM provider: mistral");
-  console.log("[ANALYZE] Mistral model:", mistralConfig.model);
-  console.log("[ANALYZE] Mistral API key present:", mistralConfig.hasApiKey);
-  console.log("[ANALYZE] Mistral API key length:", mistralConfig.keyLength);
-  console.log("[ANALYZE] Mistral API key preview:", mistralConfig.keyPreview);
-
-  if (!mistralConfig.hasApiKey) {
-    throw new Error(
-      "Missing Mistral API key. Expected MISTRAL_KEY_API or MISTRAL_API_KEY."
-    );
-  }
-
-  const model = new ChatMistralAI({
-    apiKey: mistralConfig.apiKey,
-    model: mistralConfig.model,
-    temperature: 0.2,
-    maxTokens: 700,
-  });
-
   const promptText = buildPromptText({
     leadInput: compactInput,
     serviceAngle,
@@ -361,32 +318,22 @@ export async function analyzeLead(leadInput: string): Promise<LeadAnalysis> {
     leadType,
   });
 
-  const start = Date.now();
-  console.log("[ANALYZE] Before Mistral invoke");
-
-  let paragraphs = {
-    paragraph1: FALLBACK_PARAGRAPH_1,
-    paragraph2: FALLBACK_PARAGRAPH_2,
-    paragraph3: FALLBACK_PARAGRAPH_3,
-  };
-
-  try {
-    const response = await withTimeout(
-      model.invoke(promptText),
-      25000,
-      "Mistral generation"
-    );
-    console.log("[ANALYZE] After Mistral invoke. Took:", Date.now() - start, "ms");
-
-    const responseText = getMessageText((response as { content?: unknown }).content ?? response);
-    const parsed = parseParagraphResponse(responseText);
-    paragraphs = normalizeParagraphs(parsed);
-  } catch (error) {
-    console.error("[ANALYZE] Mistral generation failed");
-    console.error("[ANALYZE] Error object:", error);
-    console.error("[ANALYZE] Error message:", error instanceof Error ? error.message : String(error));
-    throw error;
-  }
+  const response = await generateGeminiText({
+    prompt: promptText,
+    responseJsonSchema: {
+      type: "object",
+      properties: {
+        paragraph1: { type: "string" },
+        paragraph2: { type: "string" },
+        paragraph3: { type: "string" },
+      },
+      required: ["paragraph1", "paragraph2", "paragraph3"],
+    },
+    temperature: 0.2,
+    maxOutputTokens: 1024,
+    timeoutMs: 25000,
+  });
+  const paragraphs = normalizeParagraphs(parseParagraphResponse(response));
 
   const paragraph1 = sanitizeClientFacingText(paragraphs.paragraph1);
   const paragraph2 = sanitizeClientFacingText(paragraphs.paragraph2);

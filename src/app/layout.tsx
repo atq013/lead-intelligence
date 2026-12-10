@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "AestheTeQs Lead Intelligence Assistant",
-  description: "Lead analysis for AestheTeQs using LangChain.js and Mistral.",
+  description: "AI-assisted lead analysis for AestheTeQs.",
 };
 
 export default function RootLayout({

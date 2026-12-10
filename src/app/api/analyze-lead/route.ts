@@ -65,9 +65,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: errorMessage.includes("Mistral")
-          ? errorMessage
-          : `Failed to analyze lead: ${errorMessage}`,
+        error: `Failed to analyze lead: ${errorMessage}`,
       },
       { status: 500 }
     );
