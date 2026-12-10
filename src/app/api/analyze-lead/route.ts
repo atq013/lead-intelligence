@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AnalyzeLeadRequestSchema } from "@/lib/schemas";
+import { GeminiUnavailableError } from "@/lib/gemini";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -67,7 +68,7 @@ export async function POST(request: NextRequest) {
         success: false,
         error: `Failed to analyze lead: ${errorMessage}`,
       },
-      { status: 500 }
+      { status: error instanceof GeminiUnavailableError ? 503 : 500 }
     );
   }
 }

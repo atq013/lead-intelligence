@@ -1,3 +1,11 @@
+import { setTimeout as delay } from "node:timers/promises";
+
+const DEFAULT_MODEL = "gemini-3.1-flash-lite";
+const FALLBACK_MODEL = "gemini-3.5-flash-lite";
+const transientStatuses = new Set([500, 502, 503, 504]);
+
+export class GeminiUnavailableError extends Error {}
+
 type GeminiRequest = {
   prompt: string;
   systemInstruction?: string;
@@ -25,35 +33,51 @@ export async function generateGeminiText({
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new Error("Missing GEMINI_API_KEY in the server environment.");
 
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.1-flash-lite";
+  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  const fallbackModel = model === FALLBACK_MODEL ? DEFAULT_MODEL : FALLBACK_MODEL;
   const signal = AbortSignal.timeout(timeoutMs);
-  let result: GeminiResponse;
+  const body = JSON.stringify({
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    ...(systemInstruction ? { systemInstruction: { parts: [{ text: systemInstruction }] } } : {}),
+    generationConfig: {
+      temperature,
+      maxOutputTokens,
+      responseMimeType: "application/json",
+      responseJsonSchema,
+    },
+  });
 
-  try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+  const requestModel = (modelName: string) =>
+    fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         cache: "no-store",
         signal,
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          ...(systemInstruction ? { systemInstruction: { parts: [{ text: systemInstruction }] } } : {}),
-          generationConfig: {
-            temperature,
-            maxOutputTokens,
-            responseMimeType: "application/json",
-            responseJsonSchema,
-          },
-        }),
+        body,
       }
     );
+
+  let result: GeminiResponse;
+
+  try {
+    let response = await requestModel(model);
+    if (transientStatuses.has(response.status)) {
+      console.warn(`[GEMINI] ${model} returned HTTP ${response.status}. Trying ${fallbackModel}.`);
+      await response.body?.cancel();
+      await delay(1000 + Math.random() * 250, undefined, { signal });
+      response = await requestModel(fallbackModel);
+      if (transientStatuses.has(response.status)) {
+        await response.body?.cancel();
+        throw new GeminiUnavailableError(`Gemini models are temporarily unavailable (HTTP ${response.status}). Please try again shortly.`);
+      }
+    }
 
     if (!response.ok) throw new Error(`Gemini API returned HTTP ${response.status}.`);
     result = await response.json() as GeminiResponse;
   } catch (error) {
-    if (signal.aborted) throw new Error(`Gemini request timed out after ${timeoutMs}ms.`);
+    if (signal.aborted) throw new GeminiUnavailableError(`Gemini request timed out after ${timeoutMs}ms. Please try again shortly.`);
     throw error;
   }
 

@@ -37,6 +37,7 @@ require.extensions[".tsx"] = require.extensions[".ts"];
 const { runLeadAgent } = require(path.join(projectRoot, "src", "agent", "runAgent.ts"));
 const { toolRegistry } = require(path.join(projectRoot, "src", "agent", "toolRegistry.ts"));
 const { createEvidence } = require(path.join(projectRoot, "src", "agent", "evidence.ts"));
+const { generateGeminiText, GeminiUnavailableError } = require(path.join(projectRoot, "src", "lib", "gemini.ts"));
 
 function createPlanner(sequence) {
   let index = 0;
@@ -244,12 +245,57 @@ Sarah is likely the main decision-maker, but the Head of Data and CTO would also
   assert.ok(result.analysis.leadScore > 0, "lead score should be populated");
 }
 
+async function testGeminiModelFallback() {
+  const originalFetch = global.fetch;
+  const originalKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_MODEL;
+  const request = { prompt: "Fictional lead", temperature: 0, maxOutputTokens: 100, timeoutMs: 5000 };
+
+  try {
+    process.env.GEMINI_API_KEY = "test-key";
+    process.env.GEMINI_MODEL = "gemini-3.1-flash-lite";
+    const models = [];
+    global.fetch = async (url) => {
+      models.push(new URL(url).pathname.split("/").pop().split(":")[0]);
+      if (models.length === 1) return new Response(null, { status: 503 });
+      return Response.json({
+        candidates: [{ content: { parts: [{ text: '{"action":"inspect_lead"}' }] } }],
+      });
+    };
+    assert.deepEqual(JSON.parse(await generateGeminiText(request)), { action: "inspect_lead" });
+    assert.deepEqual(models, ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]);
+
+    let attempts = 0;
+    global.fetch = async () => {
+      attempts += 1;
+      return new Response(null, { status: 503 });
+    };
+    await assert.rejects(generateGeminiText(request), GeminiUnavailableError);
+    assert.equal(attempts, 2);
+
+    attempts = 0;
+    global.fetch = async () => {
+      attempts += 1;
+      return new Response(null, { status: 403 });
+    };
+    await assert.rejects(generateGeminiText(request), /HTTP 403/);
+    assert.equal(attempts, 1);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalKey;
+    if (originalModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = originalModel;
+  }
+}
+
 async function main() {
   const tests = [
     ["research unavailable but sufficient input", testResearchUnavailableAndSufficientInput],
     ["planner requests unavailable research twice", testPlannerRequestsUnavailableResearchTwice],
     ["genuinely insufficient input", testInsufficientInputRoutesHumanReview],
     ["backward-compatible response", testBackwardCompatibleResponse],
+    ["Gemini model fallback on upstream failures", testGeminiModelFallback],
   ];
 
   let failed = 0;

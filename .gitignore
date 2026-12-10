@@ -2,18 +2,16 @@
 node_modules
 dist
 out
-.env.local
 .env*.local
 .DS_Store
 Thumbs.db
 .env/
-.env.*
 !.env.example
 *.log
-.env
 data/reports.json
 
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
 *.pid
+config.bat
