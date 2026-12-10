@@ -8,6 +8,7 @@ import { appendTraceEvent } from "@/agent/traceStore";
 import { AgentStateSchema, type AgentAction, type AgentState } from "@/agent/types";
 import { assertKnownAction, getToolDefinition } from "@/agent/toolRegistry";
 import { validateFinalOutput, validateRuntimeState } from "@/agent/validation";
+import { GeminiUnavailableError } from "@/lib/gemini";
 
 export type RuntimeDeps = {
   decideNextAction?: typeof decideNextAction;
@@ -460,6 +461,8 @@ export async function runLeadAgent(leadInput: string, deps: RuntimeDeps = {}) {
         timestamp: new Date().toISOString(),
         data: { tool: tool.name, action },
       });
+
+      if (error instanceof GeminiUnavailableError) throw error;
 
       if (state.consecutiveFailures >= AGENT_LIMITS.maxConsecutiveFailures) {
         state = { ...state, currentStatus: "awaiting_human_review" };
